@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NFC test</title>
+  <style>
+    body { font-family: sans-serif; padding: 20px; }
+    button { padding: 12px 18px; font-size: 18px; }
+    pre { background: #111; color: #0f0; padding: 10px; margin-top: 20px; min-height: 80px; }
+  </style>
+</head>
+<body>
+  <h1>NFC test</h1>
+  <button id="scanBtn">Načíst NFC</button>
+  <pre id="log">Klikni na tlačítko a přilož kartu…</pre>
+
+<script>
+const logEl = document.getElementById("log");
+function log(msg) { logEl.textContent = msg + "\n" + logEl.textContent; }
+
+document.getElementById("scanBtn").onclick = async () => {
+  if (!("NDEFReader" in window)) {
+    log("❌ Tento prohlížeč nepodporuje Web NFC.");
+    return;
+  }
+  try {
+    const ndef = new NDEFReader();
+    log("✅ Čtečka připravena, přilož kartu…");
+    await ndef.scan();
+    ndef.onreading = (event) => {
+      const uid = event.serialNumber || "(UID nedostupné)";
+      log("🎉 Načteno UID: " + uid);
+    };
+  } catch (err) {
+    log("❌ Chyba: " + err.message);
+  }
+};
+</script>
+</body>
+</html>
