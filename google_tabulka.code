@@ -2,7 +2,7 @@ function doPost(e) {
   try {
     // Otevřeme tabulku podle jejího ID
     // ID najdeš v adrese tabulky: https://docs.google.com/spreadsheets/d/ID_TADY/edit
-    var sheet = SpreadsheetApp.openById("TVŮJ_SHEET_ID").getActiveSheet();
+    var sheet = SpreadsheetApp.openById("1aaRdcfGey2P3O5guItKofOxJ_vfVCM9m302I5zpE4Fg").getActiveSheet();
 
     // Z dat, která nám přišla z webu, uděláme objekt (JSON → objekt)
     var data = JSON.parse(e.postData.contents);
