@@ -34,12 +34,18 @@
 
 <script>
 /* =============================
-   Pomocné logování
+   Pomocné logování s omezením
 ============================= */
 const logEl = document.getElementById("log");
+let logMessages = []; // uchová posledních 10 zpráv
+
 function log(msg) {
-  // Přidá jen důležité zprávy (ne každý scan)
-  logEl.textContent = msg + "\n" + logEl.textContent;
+  // Přidat novou zprávu na začátek
+  logMessages.unshift(msg);
+  // Oříznout na max 10 zpráv
+  logMessages = logMessages.slice(0, 10);
+  // Znovu vykreslit log
+  logEl.textContent = logMessages.join("\n");
 }
 
 /* =============================
@@ -74,9 +80,6 @@ async function saveCard(uid) {
 
 /* =============================
    Překreslení celé tabulky
-   - načte všechny dokumenty
-   - seřadí podle lastRead (nejnovější nahoře)
-   - přepíše tabulku (žádné duplicity)
 ============================= */
 async function renderAll() {
   const table = document.getElementById("dataTable");
@@ -125,7 +128,7 @@ document.body.addEventListener("click", async () => {
       if (!uid) return;
 
       await saveCard(uid);
-      await renderAll(); // po každém čtení znovu vykreslit celou tabulku
+      await renderAll();
     };
 
   } catch (err) {
