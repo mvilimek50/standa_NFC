@@ -1,43 +1,46 @@
+/**
+ * Funkce pro příjem dat z HTML stránky
+ * Ukládá data do Google Tabulky a vrací JSON odpověď
+ */
 function doPost(e) {
   try {
-    // Otevřeme tabulku podle jejího ID
-    // ID najdeš v adrese tabulky: https://docs.google.com/spreadsheets/d/ID_TADY/edit
+    // ID Google Tabulky (najdeš v URL)
     var sheet = SpreadsheetApp.openById("1aaRdcfGey2P3O5guItKofOxJ_vfVCM9m302I5zpE4Fg").getActiveSheet();
-
-    // Z dat, která nám přišla z webu, uděláme objekt (JSON → objekt)
+    
+    // Data z požadavku
     var data = JSON.parse(e.postData.contents);
-
-    // Načteme všechna data v tabulce
-    var values = sheet.getDataRange().getValues();
-
-    // Budeme hledat, jestli UID už v tabulce existuje
-    var foundRow = -1;
-    for (var i = 1; i < values.length; i++) {  // od řádku 1 (0 je hlavička)
-      if (values[i][0] === data.uid) {         // porovnáme UID v prvním sloupci
-        foundRow = i + 1;                      // uložíme číslo řádku (tabulka začíná od 1)
-        break;
-      }
-    }
-
-    if (foundRow > -1) {
-      // UID už existuje → zvýšíme počet a aktualizujeme čas
-      var count = sheet.getRange(foundRow, 2).getValue() + 1;
-      sheet.getRange(foundRow, 2).setValue(count);       // sloupec 2 = počet načtení
-      sheet.getRange(foundRow, 3).setValue(new Date());  // sloupec 3 = poslední čas
-    } else {
-      // UID neexistuje → přidáme nový řádek
-      sheet.appendRow([data.uid, 1, new Date()]);
-    }
-
-    // Vrátíme zpět potvrzení (aby web věděl, že to prošlo)
+    
+    // Přidání do tabulky (sloupce: UID, počet načtení, čas)
+    sheet.appendRow([data.uid, data.count, new Date()]);
+    
     return ContentService.createTextOutput(
-      JSON.stringify({status: "OK"})
+      JSON.stringify({ result: "success" })
     ).setMimeType(ContentService.MimeType.JSON);
-
   } catch (err) {
-    // Kdyby se něco pokazilo, pošleme chybovou zprávu
     return ContentService.createTextOutput(
-      JSON.stringify({status: "ERROR", message: err.message})
+      JSON.stringify({ result: "error", message: err.message })
     ).setMimeType(ContentService.MimeType.JSON);
   }
+}
+
+/**
+ * Funkce pro načtení celé tabulky zpět
+ */
+function doGet() {
+  var sheet = SpreadsheetApp.openById("TVŮJ_SHEET_ID").getActiveSheet();
+  var data = sheet.getDataRange().getValues(); // všechna data
+  
+  // Převod do JSON (pole objektů)
+  var result = [];
+  for (var i = 1; i < data.length; i++) { // přeskočíme hlavičku
+    result.push({
+      uid: data[i][0],
+      count: data[i][1],
+      time: data[i][2]
+    });
+  }
+  
+  return ContentService.createTextOutput(
+    JSON.stringify(result)
+  ).setMimeType(ContentService.MimeType.JSON);
 }
