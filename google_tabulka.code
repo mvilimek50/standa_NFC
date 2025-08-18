@@ -1,0 +1,43 @@
+function doPost(e) {
+  try {
+    // Otevřeme tabulku podle jejího ID
+    // ID najdeš v adrese tabulky: https://docs.google.com/spreadsheets/d/ID_TADY/edit
+    var sheet = SpreadsheetApp.openById("TVŮJ_SHEET_ID").getActiveSheet();
+
+    // Z dat, která nám přišla z webu, uděláme objekt (JSON → objekt)
+    var data = JSON.parse(e.postData.contents);
+
+    // Načteme všechna data v tabulce
+    var values = sheet.getDataRange().getValues();
+
+    // Budeme hledat, jestli UID už v tabulce existuje
+    var foundRow = -1;
+    for (var i = 1; i < values.length; i++) {  // od řádku 1 (0 je hlavička)
+      if (values[i][0] === data.uid) {         // porovnáme UID v prvním sloupci
+        foundRow = i + 1;                      // uložíme číslo řádku (tabulka začíná od 1)
+        break;
+      }
+    }
+
+    if (foundRow > -1) {
+      // UID už existuje → zvýšíme počet a aktualizujeme čas
+      var count = sheet.getRange(foundRow, 2).getValue() + 1;
+      sheet.getRange(foundRow, 2).setValue(count);       // sloupec 2 = počet načtení
+      sheet.getRange(foundRow, 3).setValue(new Date());  // sloupec 3 = poslední čas
+    } else {
+      // UID neexistuje → přidáme nový řádek
+      sheet.appendRow([data.uid, 1, new Date()]);
+    }
+
+    // Vrátíme zpět potvrzení (aby web věděl, že to prošlo)
+    return ContentService.createTextOutput(
+      JSON.stringify({status: "OK"})
+    ).setMimeType(ContentService.MimeType.JSON);
+
+  } catch (err) {
+    // Kdyby se něco pokazilo, pošleme chybovou zprávu
+    return ContentService.createTextOutput(
+      JSON.stringify({status: "ERROR", message: err.message})
+    ).setMimeType(ContentService.MimeType.JSON);
+  }
+}
