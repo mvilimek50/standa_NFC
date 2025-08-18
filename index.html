@@ -3,19 +3,27 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>NFC čtečka s PouchDB</title>
-  <!-- Připojení knihovny PouchDB z CDN -->
+  <title>NFC čtečka (přepis tabulky)</title>
+
+  <!-- PouchDB v prohlížeči (lokální IndexedDB) -->
   <script src="https://cdn.jsdelivr.net/npm/pouchdb@7.3.1/dist/pouchdb.min.js"></script>
+
   <style>
-    body { font-family: sans-serif; padding: 20px; }
-    table { border-collapse: collapse; margin-top: 20px; width: 100%; }
-    th, td { border: 1px solid #aaa; padding: 6px; }
+    body { font-family: system-ui, sans-serif; padding: 20px; }
+    pre  { background:#111; color:#0f0; padding:10px; min-height:80px; white-space:pre-wrap; }
+    table{ border-collapse:collapse; width:100%; margin-top:16px; }
+    th,td{ border:1px solid #aaa; padding:8px; text-align:left; }
+    .hint{ color:#666; margin: 8px 0 0; }
   </style>
 </head>
 <body>
   <h1>NFC čtečka (PouchDB + CouchDB)</h1>
+  <p class="hint">Klepni jednou kamkoli na stránku pro spuštění NFC.</p>
+
+  <!-- Log s diagnostikou -->
   <pre id="log">Čekám na spuštění…</pre>
 
+  <!-- Tabulka: vždy obsahuje JEDINÝ řádek = poslední načtená karta -->
   <table id="dataTable" style="display:none;">
     <thead>
       <tr><th>UID</th><th>Počet načtení</th><th>Poslední čtení</th></tr>
@@ -24,100 +32,107 @@
   </table>
 
 <script>
-/* ----------------------
-   Pomocné funkce
------------------------ */
-
-// Logování zpráv do <pre>
+/* ============================
+   Pomocné: logování do <pre>
+============================ */
 const logEl = document.getElementById("log");
 function log(msg) {
   logEl.textContent = msg + "\n" + logEl.textContent;
 }
 
-/* ----------------------
-   1) Lokální databáze
------------------------ */
-// Vytvoří lokální PouchDB databázi v IndexedDB v prohlížeči
+/* =========================================
+   Databáze: PouchDB (lokál) + CouchDB (remote)
+========================================= */
+// 1) Lokální PouchDB (v IndexedDB)
 const db = new PouchDB('nfc_data');
 
-/* ----------------------
-   2) Vzdálená databáze
------------------------ */
-// URL na CouchDB server – sem si vložíš vlastní CouchDB instanci
-// (doporučuji nastavit základní auth + HTTPS)
+// 2) Vzdálená CouchDB (DOPLŇ si vlastní URL s HTTPS a auth)
 const remoteCouch = "https://uzivatel:heslo@mojecouchdb.cz:5984/nfc_data";
 
-/* ----------------------
-   3) Uložení načtené karty
------------------------ */
+// 3) Obousměrná synchronizace (live + retry)
+//    – udržuje data (počty/poslední čtení) synchronizovaná mezi zařízeními.
+db.sync(remoteCouch, { live: true, retry: true })
+  .on('change', () => log("🔄 Sync: změna"))
+  .on('paused',  () => log("⏸️ Sync: pauza/čekání"))
+  .on('active',  () => log("▶️ Sync: aktivní"))
+  .on('error',   (err) => log("❌ Sync chyba: " + err));
+
+/* =========================================
+   Uložení/aktualizace dokumentu karty podle UID
+   - dokument má _id = UID
+   - pole: count (inkrement), lastRead (ISO)
+========================================= */
 async function saveCard(uid) {
   const now = new Date().toISOString();
-  try {
-    // Pokusíme se načíst dokument s ID = UID karty
-    const doc = await db.get(uid);
 
-    // Pokud existuje, zvýšíme počítadlo a uložíme změnu
-    doc.count += 1;
+  try {
+    // Zkus načíst existující dokument (podle UID)
+    const doc = await db.get(uid);
+    doc.count   = (doc.count || 0) + 1;
     doc.lastRead = now;
     await db.put(doc);
 
   } catch (err) {
     if (err.status === 404) {
-      // Pokud dokument ještě neexistuje → vytvoříme nový
+      // Neexistuje → vytvořit nový
       await db.put({
-        _id: uid,       // ID dokumentu = UID karty
-        count: 1,       // první načtení
-        lastRead: now   // čas prvního čtení
+        _id: uid,
+        count: 1,
+        lastRead: now
       });
     } else {
+      // Jiná chyba
       console.error(err);
+      log("❌ DB chyba: " + err.message);
     }
   }
 }
 
-/* ----------------------
-   4) Aktualizace tabulky
------------------------ */
-async function updateTable() {
+/* =========================================
+   Překreslení TABULKY — vždy jen POSLEDNÍ načtená karta
+   - klíčová věc: před vykreslením tabulky JI zcela přepíšeme
+     pomocí tbody.replaceChildren(row) → nikdy nevzniknou duplicity
+========================================= */
+async function renderLast(uid) {
   const table = document.getElementById("dataTable");
   const tbody = table.querySelector("tbody");
 
-  // ❗ Vyčistíme celé tělo tabulky, aby nevznikaly duplicity
-  tbody.innerHTML = "";
+  try {
+    // Získáme aktuální záznam této karty z DB
+    const doc = await db.get(uid);
 
-  // Načteme všechny dokumenty z lokální DB
-  const all = await db.allDocs({ include_docs: true });
-
-  // Pro každý dokument (každá karta) vytvoříme řádek
-  all.rows.forEach(row => {
-    const d = row.doc;
+    // Vytvoříme JEDINÝ řádek s obsahem
     const tr = document.createElement("tr");
-    tr.innerHTML = `<td>${d._id}</td><td>${d.count}</td><td>${d.lastRead}</td>`;
-    tbody.appendChild(tr);
-  });
+    tr.innerHTML = `
+      <td>${doc._id}</td>
+      <td>${doc.count}</td>
+      <td>${doc.lastRead}</td>
+    `;
 
-  // Zviditelníme tabulku, pokud je prázdná
-  table.style.display = "table";
+    // ❗ PŘEPIS tabulky: odstraníme VŠECHNO původní a nahradíme jediným řádkem
+    tbody.replaceChildren(tr);
+
+    // Ujistíme se, že tabulka je vidět
+    table.style.display = "table";
+
+  } catch (err) {
+    if (err.status === 404) {
+      // Pokud by dokument ještě nebyl (teoreticky), tabulku skryjeme
+      tbody.replaceChildren();
+      table.style.display = "none";
+    } else {
+      log("❌ Chyba při čtení z DB: " + err.message);
+    }
+  }
 }
 
-/* ----------------------
-   5) Poslouchání změn
------------------------ */
-// Kdykoliv se v DB objeví nová změna → překresli tabulku
-db.changes({ since: 'now', live: true })
-  .on('change', updateTable);
-
-/* ----------------------
-   6) Synchronizace
------------------------ */
-// Obousměrná synchronizace s CouchDB
-db.sync(remoteCouch, { live: true, retry: true })
-  .on('change', info => log("🔄 Sync změna"))
-  .on('error', err => log("❌ Sync chyba: " + err));
-
-/* ----------------------
-   7) NFC čtečka
------------------------ */
+/* =========================================
+   NFC čtečka (musí být spuštěná uživatelským gestem)
+   - zde použijeme jednorázové 'click' na <body>
+   - při každém onreading:
+       1) uložíme/inkrementujeme záznam v DB
+       2) tabulku PŘEPÍŠEME a ukážeme jen tento poslední záznam
+========================================= */
 document.body.addEventListener("click", async () => {
   if (!("NDEFReader" in window)) {
     log("❌ Tento prohlížeč nepodporuje Web NFC.");
@@ -129,16 +144,22 @@ document.body.addEventListener("click", async () => {
     await ndef.scan();
     log("✅ NFC připraveno, přilož kartu…");
 
-    // Když se přečte karta
     ndef.onreading = async (event) => {
-      const uid = event.serialNumber || "(UID nedostupné)";
-      log("Načtena karta: " + uid);
+      // UID karty (pokud prohlížeč poskytne)
+      const uid = event.serialNumber || null;
 
-      // Ulož do DB
+      if (!uid) {
+        log("⚠️ UID nedostupné – karta nepředává sériové číslo.");
+        return;
+      }
+
+      log("📡 Načtena karta: " + uid);
+
+      // 1) Ulož/inkrementuj v lokální DB (PouchDB) → replikuje se do CouchDB
       await saveCard(uid);
 
-      // Překresli tabulku (duplicitní řádky už nevzniknou, protože se vždy smaže obsah)
-      updateTable();
+      // 2) Přepiš tabulku jediným řádkem s tímto UID
+      await renderLast(uid);
     };
 
   } catch (err) {
@@ -146,12 +167,11 @@ document.body.addEventListener("click", async () => {
   }
 }, { once: true });
 
-/* ----------------------
-   8) Načtení při startu
------------------------ */
-// Po načtení stránky rovnou vykresli tabulku
-updateTable();
-
+/* =========================================
+   Start: nic nerenderujeme (čekáme na první scan)
+   - Pokud bys chtěl po načtení stránky rovnou zobrazit "poslední známé UID",
+     můžeš si ho držet v localStorage a tady zavolat renderLast(lastUid).
+========================================= */
 </script>
 </body>
 </html>
