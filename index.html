@@ -2,151 +2,143 @@
 <html lang="cs">
 <head>
   <meta charset="UTF-8">
-  <title>NFC čtečka s Google Sheets</title>
+  <title>NFC čtečka + Google Tabulka</title>
   <style>
-    body { font-family: Arial, sans-serif; padding: 20px; }
-
-    /* ✅ Box pro stav aplikace */
-    #status {
-      margin-top: 15px; padding: 10px; border-radius: 5px;
-      background: #f0f0f0; border: 1px solid #ccc;
+    body {
+      font-family: Arial, sans-serif;
+      margin: 20px;
+      background: #f8f8f8;
     }
-    /* ✅ Barvy stavu podle výsledku */
-    #status.success { background: #d4edda; border-color: #28a745; color: #155724; }
-    #status.error   { background: #f8d7da; border-color: #dc3545; color: #721c24; }
-
-    /* ✅ Styl tabulky s daty */
-    table { margin-top: 20px; border-collapse: collapse; width: 100%; }
-    th, td { border: 1px solid #ccc; padding: 8px; text-align: center; }
-    th { background: #eee; }
+    h1 {
+      color: #333;
+    }
+    table {
+      border-collapse: collapse;
+      margin-top: 20px;
+      width: 100%;
+      background: white;
+    }
+    th, td {
+      border: 1px solid #ccc;
+      padding: 8px;
+      text-align: left;
+    }
+    th {
+      background: #eee;
+    }
+    #log {
+      margin-top: 20px;
+      font-size: 14px;
+      color: #666;
+      background: #fafafa;
+      padding: 10px;
+      border: 1px solid #ddd;
+      max-height: 200px;
+      overflow-y: auto;
+    }
   </style>
 </head>
 <body>
+  <h1>📲 NFC čtečka s propojením do Google Tabulky</h1>
+  <p>Přilož kartu k telefonu. Data se uloží do Google Tabulky a níže se zobrazí aktuální stav.</p>
 
-<h2>NFC čtečka → Google Sheets</h2>
+  <!-- Tabulka pro zobrazení dat -->
+  <table id="data-table"></table>
 
-<!-- ✅ Tady se budou zobrazovat stavy: čekání, chyba, úspěch -->
-<div id="status">Čekám na načtení karty…</div>
+  <!-- Log pro ladění -->
+  <div id="log"></div>
 
-<!-- ✅ Tabulka, kam se budou vypisovat data z Google Sheets -->
-<table id="dataTable">
-  <thead>
-    <tr>
-      <th>UID karty</th>
-      <th>Počet čtení</th>
-      <th>Poslední čtení</th>
-    </tr>
-  </thead>
-  <tbody></tbody>
-</table>
+  <script>
+    // 📌 URL Web App z Google Apps Scriptu
+    const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz1CKCBl4nSjTWx7w_WdOz257QzvJiBoQTl_RQXjLKcyB7vyhpkXdkxfWc5x2sj9ZkIyA/exec";
 
-<script>
-  // ⚠️ ZDE dosaď URL svého Google Apps Script WebApp (musí končit na /exec)
-  const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz1CKCBl4nSjTWx7w_WdOz257QzvJiBoQTl_RQXjLKcyB7vyhpkXdkxfWc5x2sj9ZkIyA/exec";
-
-  /**
-   * ✅ Funkce pro zobrazení zprávy uživateli
-   * - msg = text zprávy
-   * - type = "success" nebo "error" (kvůli barvám)
-   */
-  function showStatus(msg, type = "") {
-    const status = document.getElementById("status");
-    status.textContent = msg;
-    status.className = type ? type : "";
-  }
-
-  /**
-   * ✅ Načtení celé tabulky z Google Sheets přes GET
-   * 1. Pošle GET požadavek na náš Apps Script
-   * 2. Ten vrátí JSON s obsahem tabulky
-   * 3. Tady JSON převedeme na HTML tabulku
-   */
-  async function loadTable() {
-    try {
-      let response = await fetch(SCRIPT_URL); // GET request
-      let rows = await response.json();       // dostaneme pole řádků
-
-      let tbody = document.querySelector("#dataTable tbody");
-      tbody.innerHTML = ""; // smažeme starý obsah tabulky
-
-      // ✅ Seřadíme řádky podle posledního načtení (sloupec [2])
-      rows.sort((a, b) => new Date(b[2]) - new Date(a[2]));
-
-      // ✅ Pro každý řádek vytvoříme <tr>
-      rows.forEach(row => {
-        let tr = document.createElement("tr");
-        row.forEach(cell => {
-          let td = document.createElement("td");
-          td.textContent = cell; // zapíšeme hodnotu buňky
-          tr.appendChild(td);
-        });
-        tbody.appendChild(tr);
-      });
-    } catch (err) {
-      showStatus("Chyba při načítání tabulky: " + err.message, "error");
+    // 📌 Funkce pro zápis do logu (na obrazovce)
+    function log(message) {
+      const logDiv = document.getElementById("log");
+      const time = new Date().toLocaleTimeString();
+      logDiv.innerHTML = `[${time}] ${message}<br>` + logDiv.innerHTML;
     }
-  }
 
-  /**
-   * ✅ Uložení nové karty do Google Sheets přes POST
-   * - uid = unikátní číslo karty
-   * - count = počet načtení
-   */
-  async function saveCard(uid, count) {
-    try {
-      let response = await fetch(SCRIPT_URL, {
-        method: "POST",
-        body: JSON.stringify({ uid: uid, count: count }),
-        headers: { "Content-Type": "application/json" }
-      });
-
-      let result = await response.json();
-
-      if (result.result === "success") {
-        showStatus("✅ Záznam uložen do Google Sheets", "success");
-        loadTable(); // po úspěchu znovu načteme tabulku
-      } else {
-        showStatus("❌ Chyba při ukládání: " + result.message, "error");
-      }
-    } catch (err) {
-      showStatus("❌ Chyba připojení: " + err.message, "error");
-    }
-  }
-
-  /**
-   * ✅ Funkce pro start NFC čtečky
-   * - použije Web NFC API (jen v Chrome na Androidu!)
-   */
-  async function startNFC() {
-    if ("NDEFReader" in window) {
+    // 📌 Funkce pro načtení celé tabulky z Google Sheets (GET)
+    async function loadTable() {
       try {
-        const reader = new NDEFReader();
-        await reader.scan(); // aktivace čtečky
-        showStatus("📡 NFC čtečka aktivní. Přilož kartu.");
+        const response = await fetch(SCRIPT_URL); // GET volání
+        const data = await response.json();
 
-        // ✅ Co se stane při načtení karty
-        reader.onreading = event => {
-          const uid = event.serialNumber || "neznámé UID";
-          showStatus("Načteno UID: " + uid);
+        // První řádek je hlavička
+        const header = data[0];
+        const rows = data.slice(1);
 
-          // Pro jednoduchost ukládáme počet čtení do localStorage v mobilu
-          let count = (parseInt(localStorage.getItem(uid) || "0") + 1);
-          localStorage.setItem(uid, count);
+        // Seřadíme záznamy podle času posledního čtení (sloupec 3)
+        rows.sort((a, b) => new Date(b[2]) - new Date(a[2]));
 
-          // Pošleme kartu do Google Sheets
-          saveCard(uid, count);
-        };
+        // Sestavíme HTML tabulku
+        let html = "<tr>";
+        header.forEach(col => html += `<th>${col}</th>`);
+        html += "</tr>";
+
+        rows.forEach(row => {
+          html += "<tr>";
+          row.forEach(cell => html += `<td>${cell}</td>`);
+          html += "</tr>";
+        });
+
+        document.getElementById("data-table").innerHTML = html;
       } catch (err) {
-        showStatus("❌ Nelze spustit NFC: " + err.message, "error");
+        log("❌ Chyba při načítání tabulky: " + err);
       }
-    } else {
-      showStatus("❌ Tento prohlížeč nepodporuje NFC", "error");
     }
-  }
 
-  // ✅ Po načtení stránky:
-  loadTable(); // 1. načteme celou tabulku z Google Sheets
-  startNFC();  // 2. spustíme NFC čtečku
-</script>
+    // 📌 Funkce pro odeslání UID karty do Google Sheets (POST)
+    async function sendUID(uid) {
+      try {
+        const response = await fetch(SCRIPT_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ uid })
+        });
+
+        const result = await response.json();
+
+        if (result.status === "ok") {
+          log(`✅ UID ${uid} bylo uloženo.`);
+          // Po úspěšném zápisu obnovíme tabulku
+          loadTable();
+        } else {
+          log("❌ Chyba při ukládání: " + result.message);
+        }
+      } catch (err) {
+        log("❌ Chyba spojení: " + err);
+      }
+    }
+
+    // 📌 Funkce pro spuštění NFC čtečky
+    async function startNFC() {
+      if ("NDEFReader" in window) {
+        try {
+          const ndef = new NDEFReader();
+          await ndef.scan(); // požádá o povolení NFC
+          log("📡 NFC čtečka běží. Přilož kartu.");
+
+          // Událost při načtení NFC tagu
+          ndef.onreading = event => {
+            const uid = event.serialNumber; // UID karty
+            log("💳 Načteno UID: " + uid);
+            sendUID(uid); // pošleme UID na server
+          };
+        } catch (err) {
+          log("❌ Nelze spustit NFC čtečku: " + err);
+        }
+      } else {
+        log("❌ Tento prohlížeč nepodporuje Web NFC.");
+      }
+    }
+
+    // 📌 Po načtení stránky:
+    window.addEventListener("load", () => {
+      startNFC();   // hned spustíme NFC
+      loadTable();  // načteme aktuální data z tabulky
+    });
+  </script>
 </body>
 </html>
