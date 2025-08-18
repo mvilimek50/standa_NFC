@@ -2,163 +2,167 @@
 <html lang="cs">
 <head>
   <meta charset="UTF-8">
-  <title>NFC čtečka + CouchDB</title>
+  <title>NFC čtečka s CouchDB</title>
   <script src="https://cdn.jsdelivr.net/npm/pouchdb@7.3.1/dist/pouchdb.min.js"></script>
   <style>
-    body { font-family: sans-serif; margin: 20px; }
-    table { border-collapse: collapse; width: 100%; margin-top: 20px; }
+    body { font-family: Arial, sans-serif; margin: 20px; }
+    h1 { color: #333; }
+    table { border-collapse: collapse; width: 100%; margin-top: 15px; }
     th, td { border: 1px solid #ccc; padding: 8px; text-align: left; }
     th { background: #f0f0f0; }
-    #log { margin-top: 20px; font-size: 0.9em; color: #555; }
+    #log { margin-top: 20px; font-family: monospace; white-space: pre-line; }
+    .ok { color: green; }
+    .warn { color: orange; }
+    .err { color: red; }
+    .info { color: blue; }
   </style>
 </head>
 <body>
   <h1>NFC čtečka s ukládáním do CouchDB</h1>
   <p>Načti NFC kartu a uvidíš její UID + historii v tabulce.</p>
 
-  <table id="nfcTable">
+  <table id="cardTable">
     <thead>
-      <tr>
-        <th>UID karty</th>
-        <th>Počet načtení</th>
-        <th>Poslední načtení</th>
-      </tr>
+      <tr><th>UID karty</th><th>Počet načtení</th><th>Poslední načtení</th></tr>
     </thead>
     <tbody></tbody>
   </table>
 
   <div id="log"></div>
 
-  <script>
-    // -------------------------------
-    // Lokální databáze v prohlížeči
-    // -------------------------------
-    const db = new PouchDB('nfc_data');
+<script>
+  // ===============================
+  // 1. Lokální databáze v prohlížeči
+  // ===============================
+  const db = new PouchDB('nfc_db');
 
-    // -------------------------------
-    // Vzdálená CouchDB databáze
-    // ⚠️ ZMĚŇ SI IP + HESLO!
-    // -------------------------------
-    const remoteDB = new PouchDB('http://admin:admin@192.168.68.107:5984/nfc_data');
+  // ===============================
+  // 2. Adresa vzdáleného CouchDB
+  // ===============================
+  // ⚠️ Nutno přepsat na svou adresu + uživatele a heslo!
+  const remoteCouch = 'http://admin:admin@192.168.68.107:5984/nfc_db';
 
-    // -------------------------------
-    // Synchronizace (lokální <-> vzdálená)
-    // -------------------------------
-    db.sync(remoteDB, {
-      live: true,
-      retry: true
-    }).on('error', function(err) {
-      console.error("Chyba synchronizace:", err);
-      log("Chyba sync: " + err.message);
-    });
-
-    // -------------------------------
-    // Testovací zápis při startu
-    // (jen aby bylo vidět, že sync funguje)
-    // -------------------------------
-    db.put({
-      _id: new Date().toISOString(),
-      test: "Ahoj z PouchDB!"
-    }).then(() => {
-      log("✅ Testovací dokument uložen.");
-    }).catch(err => log("❌ Chyba při testovacím zápisu: " + err));
-
-    // -------------------------------
-    // Funkce pro logování pod tabulku
-    // -------------------------------
-    function log(msg) {
-      const logDiv = document.getElementById("log");
-      const line = document.createElement("div");
-      line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
-      logDiv.prepend(line);
-
-      // omezíme jen na posledních 10 záznamů
-      while (logDiv.childNodes.length > 10) {
-        logDiv.removeChild(logDiv.lastChild);
-      }
+  // ===============================
+  // 3. Logování s omezením na 10 řádků
+  // ===============================
+  const logEl = document.getElementById('log');
+  function log(msg, cls="info") {
+    const time = new Date().toLocaleTimeString();
+    const line = document.createElement("div");
+    line.textContent = `[${time}] ${msg}`;
+    line.className = cls;
+    logEl.prepend(line);
+    while (logEl.childNodes.length > 10) {
+      logEl.removeChild(logEl.lastChild);
     }
+  }
 
-    // -------------------------------
-    // Vykreslení tabulky z DB
-    // -------------------------------
-    async function renderTable() {
-      const result = await db.allDocs({ include_docs: true });
-      const tbody = document.querySelector("#nfcTable tbody");
+  // ===============================
+  // 4. Načtení databáze a přepis tabulky
+  // ===============================
+  function refreshTable() {
+    db.allDocs({ include_docs: true }).then(res => {
+      const tbody = document.querySelector("#cardTable tbody");
       tbody.innerHTML = "";
 
-      // filtrace jen dokumentů, které mají UID (ignorujeme testovací zápis)
-      let rows = result.rows
-        .map(r => r.doc)
-        .filter(d => d.uid)
-        .sort((a, b) => new Date(b.lastRead) - new Date(a.lastRead));
+      let cards = res.rows.map(r => r.doc);
+      // seřadit podle posledního načtení (desc)
+      cards.sort((a, b) => new Date(b.lastSeen) - new Date(a.lastSeen));
 
-      rows.forEach(doc => {
+      for (let c of cards) {
         const tr = document.createElement("tr");
-        tr.innerHTML = `
-          <td>${doc.uid}</td>
-          <td>${doc.count}</td>
-          <td>${new Date(doc.lastRead).toLocaleString()}</td>
-        `;
+        tr.innerHTML = `<td>${c._id}</td><td>${c.count}</td><td>${c.lastSeen}</td>`;
         tbody.appendChild(tr);
-      });
-    }
-
-    // -------------------------------
-    // Uložení/aktualizace karty
-    // -------------------------------
-    async function saveCard(uid) {
-      try {
-        const existing = await db.get(uid);
-        // pokud existuje, zvýšíme čítač
-        existing.count += 1;
-        existing.lastRead = new Date().toISOString();
-        await db.put(existing);
-      } catch (err) {
-        if (err.status === 404) {
-          // nový záznam
-          await db.put({
-            _id: uid,
-            uid: uid,
-            count: 1,
-            lastRead: new Date().toISOString()
-          });
-        } else {
-          console.error("Chyba uložení:", err);
-          log("❌ Chyba uložení: " + err.message);
-        }
       }
-      renderTable(); // pokaždé překreslíme tabulku
+    });
+  }
+
+  // ===============================
+  // 5. Testovací zápis do DB
+  // ===============================
+  db.put({
+    _id: "test_doc",
+    created: new Date().toISOString()
+  }).then(() => {
+    log("✅ Testovací dokument uložen.", "ok");
+  }).catch(err => {
+    if (err.name === "conflict") {
+      log("ℹ️ Testovací dokument už existuje.", "warn");
+    } else {
+      log("❌ Chyba při ukládání testovacího dokumentu: " + err.message, "err");
     }
+  });
 
-    // -------------------------------
-    // NFC čtení (Web NFC API)
-    // -------------------------------
-    async function startNFC() {
-      if ("NDEFReader" in window) {
-        try {
-          const reader = new NDEFReader();
-          await reader.scan();
-          log("📡 NFC čtečka spuštěna");
+  // ===============================
+  // 6. Sync PouchDB ↔ CouchDB s debugem
+  // ===============================
+  db.sync(remoteCouch, {
+    live: true,
+    retry: true
+  }).on('change', info => {
+    log("🔄 Sync change: " + JSON.stringify(info), "info");
+  }).on('paused', err => {
+    log("⏸ Sync paused: " + (err ? err.message : "OK"), err ? "warn" : "info");
+  }).on('active', () => {
+    log("▶️ Sync resumed", "info");
+  }).on('denied', err => {
+    log("⛔ Sync denied: " + JSON.stringify(err), "err");
+  }).on('complete', info => {
+    log("✅ Sync complete: " + JSON.stringify(info), "ok");
+  }).on('error', err => {
+    log("❌ Sync error: " + err.message, "err");
+  });
 
-          reader.onreading = event => {
-            const serial = event.serialNumber;
-            log("Karta načtena: " + serial);
-            saveCard(serial);
-          };
-        } catch (err) {
-          console.error("Chyba NFC:", err);
-          log("❌ NFC chyba: " + err.message);
-        }
+  // ===============================
+  // 7. Funkce pro uložení NFC karty
+  // ===============================
+  async function saveCard(uid) {
+    try {
+      const doc = await db.get(uid);
+      doc.count += 1;
+      doc.lastSeen = new Date().toISOString();
+      await db.put(doc);
+    } catch (err) {
+      if (err.name === 'not_found') {
+        await db.put({
+          _id: uid,
+          count: 1,
+          lastSeen: new Date().toISOString()
+        });
       } else {
-        log("❌ Tento prohlížeč nepodporuje Web NFC.");
+        log("❌ Chyba při ukládání karty: " + err.message, "err");
       }
     }
+    refreshTable();
+  }
 
-    // -------------------------------
-    // Start aplikace
-    // -------------------------------
-    renderTable();  // načteme tabulku z DB
-    startNFC();     // spustíme NFC čtečku
-  </script>
+  // ===============================
+  // 8. NFC čtečka
+  // ===============================
+  async function startNFC() {
+    if ("NDEFReader" in window) {
+      try {
+        const reader = new NDEFReader();
+        await reader.scan();
+        log("📡 NFC čtečka spuštěna", "ok");
+        reader.onreading = event => {
+          const uid = event.serialNumber;
+          log("🎫 Karta načtena: " + uid, "info");
+          saveCard(uid);
+        };
+      } catch (err) {
+        log("❌ Chyba při spouštění NFC: " + err.message, "err");
+      }
+    } else {
+      log("❌ NFC není v tomto prohlížeči podporováno.", "err");
+    }
+  }
+
+  // ===============================
+  // 9. Start aplikace
+  // ===============================
+  refreshTable();
+  startNFC();
+</script>
 </body>
 </html>
