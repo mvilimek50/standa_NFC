@@ -3,49 +3,77 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>NFC → CSV s počítadlem</title>
+  <title>NFC čtečka</title>
   <style>
-    body { font-family: sans-serif; padding: 20px; }
-    button { padding: 10px 14px; margin: 5px; border-radius: 8px; font-size: 16px; }
-    pre { background: #111; color: #eee; padding: 10px; border-radius: 8px; min-height: 120px; white-space: pre-wrap; }
+    body { font-family: sans-serif; padding: 20px; text-align: center; }
+    pre { background: #111; color: #0f0; padding: 10px; margin-top: 20px; min-height: 80px; text-align: left; }
+    table { border-collapse: collapse; margin-top: 20px; width: 100%; }
+    th, td { border: 1px solid #aaa; padding: 6px; text-align: left; }
   </style>
 </head>
 <body>
-  <h1>NFC → CSV (počítadlo uchováno)</h1>
-  <button id="scanBtn">Načíst NFC</button>
-  <button id="saveBtn">Stáhnout CSV</button>
-  <button id="clearBtn">Vymazat všechna data</button>
-  <pre id="log">Připraveno.</pre>
+  <h1>NFC čtečka</h1>
+  <p>Klepni jednou na obrazovku pro spuštění NFC.</p>
+
+  <pre id="log">Čekám na spuštění…</pre>
+
+  <table id="dataTable" style="display:none;">
+    <thead>
+      <tr><th>UID</th><th>Počet načtení</th><th>Poslední čtení</th></tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+
+  <button id="downloadBtn" style="display:none;">Stáhnout CSV</button>
 
 <script>
-let data = {}; // { UID: {count: n, lastRead: "..."} }
-
 const logEl = document.getElementById("log");
-function log(msg) {
-  logEl.textContent = msg + "\n" + logEl.textContent;
-}
+function log(msg) { logEl.textContent = msg + "\n" + logEl.textContent; }
 
-// Načtení dat z localStorage
-function loadData() {
-  const stored = localStorage.getItem("nfcData");
-  data = stored ? JSON.parse(stored) : {};
-}
-function saveData() {
-  localStorage.setItem("nfcData", JSON.stringify(data));
-}
+let cardData = {}; // UID → { count, last }
 
-// Převod na CSV
-function toCSV() {
-  let csv = "UID,Count,LastRead\n";
-  for (const uid in data) {
-    csv += `${uid},${data[uid].count},${data[uid].lastRead}\n`;
+async function startNFC() {
+  if (!("NDEFReader" in window)) {
+    log("❌ Tento prohlížeč nepodporuje Web NFC.");
+    return;
   }
-  return csv;
+  try {
+    const ndef = new NDEFReader();
+    await ndef.scan();
+    log("✅ NFC připraveno, přilož kartu…");
+    ndef.onreading = (event) => {
+      const uid = event.serialNumber || "(UID nedostupné)";
+      const now = new Date().toLocaleString();
+      if (!cardData[uid]) {
+        cardData[uid] = { count: 0, last: "" };
+      }
+      cardData[uid].count++;
+      cardData[uid].last = now;
+      updateTable();
+    };
+  } catch (err) {
+    log("❌ Chyba při spuštění: " + err.message);
+  }
 }
 
-// Uložení CSV do souboru
-function downloadCSV() {
-  const csv = toCSV();
+function updateTable() {
+  const table = document.getElementById("dataTable");
+  const tbody = table.querySelector("tbody");
+  tbody.innerHTML = "";
+  for (const uid in cardData) {
+    const row = document.createElement("tr");
+    row.innerHTML = `<td>${uid}</td><td>${cardData[uid].count}</td><td>${cardData[uid].last}</td>`;
+    tbody.appendChild(row);
+  }
+  table.style.display = "table";
+  document.getElementById("downloadBtn").style.display = "inline-block";
+}
+
+document.getElementById("downloadBtn").onclick = () => {
+  let csv = "UID,Počet načtení,Poslední čtení\n";
+  for (const uid in cardData) {
+    csv += `${uid},${cardData[uid].count},${cardData[uid].last}\n`;
+  }
   const blob = new Blob([csv], { type: "text/csv" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -53,50 +81,12 @@ function downloadCSV() {
   a.download = "nfc_data.csv";
   a.click();
   URL.revokeObjectURL(url);
-  log("CSV soubor stažen.");
-}
+};
 
-// Vymazání dat
-function clearData() {
-  if (confirm("Opravdu vymazat všechna uložená data?")) {
-    data = {};
-    saveData();
-    log("Data smazána.");
-  }
-}
-
-// NFC čtení
-async function scanNFC() {
-  if (!("NDEFReader" in window)) {
-    log("Tento prohlížeč nepodporuje Web NFC.");
-    return;
-  }
-  try {
-    const ndef = new NDEFReader();
-    log("Přiložte kartu…");
-    await ndef.scan();
-    ndef.onreading = async (event) => {
-      const uid = event.serialNumber || "(nezjištěno)";
-      if (!data[uid]) {
-        data[uid] = { count: 0, lastRead: "" };
-      }
-      data[uid].count += 1;
-      data[uid].lastRead = new Date().toISOString();
-      saveData();
-      log(`Načteno UID: ${uid} → počet: ${data[uid].count}, poslední čtení: ${data[uid].lastRead}`);
-    };
-  } catch (err) {
-    log("Chyba NFC: " + err.message);
-  }
-}
-
-// Ovládací prvky
-document.getElementById("scanBtn").onclick = scanNFC;
-document.getElementById("saveBtn").onclick = downloadCSV;
-document.getElementById("clearBtn").onclick = clearData;
-
-// Načíst data při startu
-loadData();
+// Spuštění při prvním dotyku stránky
+document.body.addEventListener("click", () => {
+  startNFC();
+}, { once: true });
 </script>
 </body>
 </html>
