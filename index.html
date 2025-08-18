@@ -5,23 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>NFC čtečka – všechny karty</title>
 
-  <!-- PouchDB -->
+  <!-- PouchDB knihovna -->
   <script src="https://cdn.jsdelivr.net/npm/pouchdb@7.3.1/dist/pouchdb.min.js"></script>
 
   <style>
     body { font-family: system-ui, sans-serif; padding: 20px; }
-    pre  { background:#111; color:#0f0; padding:10px; min-height:80px; white-space:pre-wrap; }
-    table{ border-collapse:collapse; width:100%; margin-top:16px; }
+    table{ border-collapse:collapse; width:100%; margin:16px 0; }
     th,td{ border:1px solid #aaa; padding:8px; text-align:left; }
-    .hint{ color:#666; margin: 8px 0 0; }
+    pre  { background:#111; color:#0f0; padding:10px; min-height:60px; white-space:pre-wrap; }
+    .hint{ color:#666; margin-top:4px; }
   </style>
 </head>
 <body>
   <h1>NFC čtečka (PouchDB + CouchDB)</h1>
   <p class="hint">Klepni jednou kamkoli na stránku pro spuštění NFC.</p>
 
-  <pre id="log">Čekám na spuštění…</pre>
-
+  <!-- Tabulka s přehledem karet -->
   <table id="dataTable" style="display:none;">
     <thead>
       <tr><th>UID</th><th>Počet načtení</th><th>Poslední čtení</th></tr>
@@ -29,12 +28,17 @@
     <tbody></tbody>
   </table>
 
+  <!-- Log debug zpráv – přesunutý pod tabulku -->
+  <h3>Log</h3>
+  <pre id="log">Čekám na spuštění…</pre>
+
 <script>
 /* =============================
-   Logování do <pre>
+   Pomocné logování
 ============================= */
 const logEl = document.getElementById("log");
 function log(msg) {
+  // Přidá jen důležité zprávy (ne každý scan)
   logEl.textContent = msg + "\n" + logEl.textContent;
 }
 
@@ -45,13 +49,11 @@ const db = new PouchDB('nfc_data');
 const remoteCouch = "https://uzivatel:heslo@mojecouchdb.cz:5984/nfc_data";
 
 db.sync(remoteCouch, { live: true, retry: true })
-  .on('change', () => { log("🔄 Sync: změna"); renderAll(); })
-  .on('paused', () => log("⏸️ Sync: pauza"))
-  .on('active', () => log("▶️ Sync: aktivní"))
+  .on('change', () => { renderAll(); })
   .on('error',  (err) => log("❌ Sync chyba: " + err));
 
 /* =============================
-   Uložení/aktualizace karty
+   Uložení / aktualizace karty
 ============================= */
 async function saveCard(uid) {
   const now = new Date().toISOString();
@@ -73,7 +75,7 @@ async function saveCard(uid) {
 /* =============================
    Překreslení celé tabulky
    - načte všechny dokumenty
-   - seřadí podle UID
+   - seřadí podle lastRead (nejnovější nahoře)
    - přepíše tabulku (žádné duplicity)
 ============================= */
 async function renderAll() {
@@ -86,7 +88,7 @@ async function renderAll() {
 
     result.rows
       .map(r => r.doc)
-      .sort((a, b) => a._id.localeCompare(b._id)) // seřadit podle UID
+      .sort((a, b) => (b.lastRead || "").localeCompare(a.lastRead || "")) // seřadit podle času
       .forEach(doc => {
         const tr = document.createElement("tr");
         tr.innerHTML = `
@@ -120,14 +122,10 @@ document.body.addEventListener("click", async () => {
 
     ndef.onreading = async (event) => {
       const uid = event.serialNumber || null;
-      if (!uid) {
-        log("⚠️ UID nedostupné.");
-        return;
-      }
-      log("📡 Načtena karta: " + uid);
+      if (!uid) return;
 
       await saveCard(uid);
-      await renderAll(); // po každém čtení přegenerovat tabulku všech karet
+      await renderAll(); // po každém čtení znovu vykreslit celou tabulku
     };
 
   } catch (err) {
@@ -136,8 +134,7 @@ document.body.addEventListener("click", async () => {
 }, { once: true });
 
 /* =============================
-   Při startu zobrazit tabulku
-   z existujících dat
+   Start – načti aktuální data
 ============================= */
 renderAll();
 </script>
